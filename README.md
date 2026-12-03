@@ -186,9 +186,9 @@ iron@Katana:sc2$ cat demo.c
 ```
 
 
+#### How to generate 64-bit x86 assembly for Chapter 1 in the book
 
-
-
+[SCC](https://github.com/sheisc/COMP9024/tree/main/LargeAssignment)
 
 
 
