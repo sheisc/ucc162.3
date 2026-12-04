@@ -1412,7 +1412,21 @@ static AstExpression CastExpression(Type ty, AstExpression expr)
 	PRINT_DEBUG_INFO(("CastExpression(): %s",GetCategName(expr->ty->categ)));
 	*/
 	if (expr->op == OP_CONST && ty->categ != VOID)
+	{
+		/**
+			UCC keeps integer constants in 32 bits. A floating constant converted to
+			long/unsigned long, which is out of the 32-bit range, is converted at run time.
+		 */
+		if (IsRealType(expr->ty) && IsIntegType(ty) && ty->size == 8)
+		{
+			double v = expr->ty->categ == FLOAT ? expr->val.f : expr->val.d;
+
+			if (v <= -2147483649.0 || v >= 2147483648.0)
+				goto no_fold;
+		}
 		return FoldCast(ty, expr);
+	}
+no_fold:
 
 	CREATE_AST_NODE(cast, Expression);
 

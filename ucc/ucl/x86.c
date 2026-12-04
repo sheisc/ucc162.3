@@ -957,6 +957,10 @@ static void EmitCast(IRInst inst)
 					|| code == X86_CVTF8I4 || code == X86_CVTF8U4 ); 
 			SpillReg(X86Regs[EAX]);
 			AllocateReg(inst, 0);
+			if (ASMWidth == 8 && code == X86_CVTF4U4)
+				code = X86_CVTF4U8;
+			else if (ASMWidth == 8 && code == X86_CVTF8U4)
+				code = X86_CVTF8U8;
 			PutASMCode(code, inst->opds);
 			/**
 				(DST->reg && DST->reg != X86Regs[EAX]) :

@@ -243,3 +243,17 @@ TEMPLATE(X86_RETF4,    "movss %0, %%xmm0")
 TEMPLATE(X86_RETF8,    "movsd %0, %%xmm0")
 TEMPLATE(X86_RECVF4,   "movss %%xmm0, %0")
 TEMPLATE(X86_RECVF8,   "movsd %%xmm0, %0")
+
+/**
+  float/double ---> unsigned long, the result is left in %rax.
+  Values >= 2^63 (0x5f000000 is 2^63 in float) do not fit in fistpll,
+  so 2^63 is subtracted before the conversion and the sign bit is set afterwards.
+*/
+TEMPLATE(X86_CVTF4U8,  "flds %1;movl $0x5f000000, -20(%%rsp);flds -20(%%rsp);movq $0, %%r11;fcomip %%st(1), %%st;ja 1f;"
+                       "fsubs -20(%%rsp);movabsq $0x8000000000000000, %%r11;1:;"
+                       "fnstcw -8(%%rsp);movzwl -8(%%rsp), %%eax;orl $0x0c00, %%eax;movw %%ax, -6(%%rsp);fldcw -6(%%rsp);"
+                       "fistpll -16(%%rsp);fldcw -8(%%rsp);movq -16(%%rsp), %%rax;xorq %%r11, %%rax")
+TEMPLATE(X86_CVTF8U8,  "fldl %1;movl $0x5f000000, -20(%%rsp);flds -20(%%rsp);movq $0, %%r11;fcomip %%st(1), %%st;ja 1f;"
+                       "fsubs -20(%%rsp);movabsq $0x8000000000000000, %%r11;1:;"
+                       "fnstcw -8(%%rsp);movzwl -8(%%rsp), %%eax;orl $0x0c00, %%eax;movw %%ax, -6(%%rsp);fldcw -6(%%rsp);"
+                       "fistpll -16(%%rsp);fldcw -8(%%rsp);movq -16(%%rsp), %%rax;xorq %%r11, %%rax")
