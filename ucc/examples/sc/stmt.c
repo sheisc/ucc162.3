@@ -7,10 +7,6 @@
 #include "decl.h"
 #include "error.h"
 
-#ifdef _WIN32
-#define	snprintf	_snprintf
-#endif
-
 int snprintf(char *str, size_t size, const char *format, ...);
 #define	IS_PREFIX_OF_DECL(tk)	(tk == TK_INT)
 

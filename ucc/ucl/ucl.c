@@ -92,8 +92,8 @@ exit:
 	Finalize();
 }
 /*
- consider some strings as white space:
- CCProg[1] = "-ignore __declspec(deprecated),__declspec(noreturn),__inline,__fastcall";
+ consider some strings as white space, for example:
+	-ignore __inline,__restrict
 */
 static void AddWhiteSpace(char *str)
 {
@@ -114,8 +114,8 @@ static void AddWhiteSpace(char *str)
 	INSERT_ITEM(ExtraWhiteSpace, p);	
 }
 /*
- see win32.c in UCC project
- 	CCProg[2] = "-keyword __int64";
+ add extra keywords, for example:
+	-keyword __int64
 */
 static void AddKeyword(char *str)
 {
@@ -157,8 +157,7 @@ static int ParseCommandLine(int argc, char *argv[])
 			ASMFileName = argv[i];
 		}
 		/*
-		 see win32.c in UCC project
-		 CCProg[1] = "-ignore __declspec(deprecated),__declspec(noreturn),__inline,__fastcall";
+		 -ignore str1,str2,...		treat these strings as white space
 		*/
 		else if (strcmp(argv[i], "-ignore") == 0)
 		{
@@ -166,8 +165,7 @@ static int ParseCommandLine(int argc, char *argv[])
 			AddWhiteSpace(argv[i]);
 		}
 		/*
-		 see win32.c in UCC project
-		 	CCProg[2] = "-keyword __int64";
+		 -keyword kw1,kw2,...		extra keywords
 		*/
 		else if (strcmp(argv[i], "-keyword") == 0)
 		{

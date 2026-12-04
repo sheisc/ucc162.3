@@ -19,8 +19,8 @@ struct option
 	List cfiles;	/* .c */
 	List pfiles;	/* .i */
 	List afiles;	/* .s */
-	List ofiles;	/* .obj */
-	List lfiles;	/* .a	.lib */
+	List ofiles;	/* .o */
+	List lfiles;	/* .a	.so */
 	List linput;	/* input for linker */
 	int verbose;
 	int oftype;	/* output file type */
@@ -40,7 +40,7 @@ int  InvokeProgram(int oftype);
 extern char* ExtNames[];
 extern List PPFiles;	/* *.i */
 extern List ASMFiles;	/* *.s */
-extern List OBJFiles;	/* *.obj */
+extern List OBJFiles;	/* *.o */
 extern struct option Option;
 
 
@@ -49,20 +49,12 @@ extern char *CCProg[];
 extern char *ASProg[];
 extern char *LDProg[];
 #define	EMPTY_EXT		0
-#ifdef	_WIN32
-#define	DEF_PP_EXT		".i"
-#define	DEF_ASM_EXT	".asm"
-#define	DEF_OBJ_EXT	".obj"
-#define	DEF_EXE_EXT	".exe"
-#define	DEF_OPTION_OUT		Option.ofiles->str	
-#else
 #define	DEF_PP_EXT		".i"
 #define	DEF_ASM_EXT	".s"
 #define	DEF_OBJ_EXT	".o"
 #define	DEF_EXE_EXT	EMPTY_EXT
 #define	DEF_OPTION_OUT		"a.out"
 #include <unistd.h>
-#endif
 
 
 int Execute(char **cmd);

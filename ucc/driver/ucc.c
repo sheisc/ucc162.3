@@ -24,8 +24,8 @@ void* Alloc(int size)
 	Replace the postfix of @name with @ext.
 	For example:
 		@name	abc.c
-		@ext	.obj
-		@return	abc.obj
+		@ext	.o
+		@return	abc.o
 */
 char* FileName(char *name, char *ext)
 {
@@ -158,9 +158,6 @@ char** BuildCommand(char *cmd[], List flags, List infiles, List outfiles)
 
 			if (p = lists[d - 1])
 			{
-				/**
-					see  "-Fo$3" in ASProg[] in Win32.c 
-				*/
 				Command[j] = Alloc(strlen(cmd[i]) + strlen(p->str) - 1);
 				strncpy(Command[j], cmd[i], s - cmd[i]);
 				Command[j][s - cmd[i]] = '\0';
@@ -261,7 +258,7 @@ static void AddFile(char *filename)
 	(1)
 		type == -1  has been treated before.
 	(2)
-		for  abc.c	/abc.i/abc.s, we add corresponding abc.obj
+		for  abc.c	/abc.i/abc.s, we add corresponding abc.o
 		into Option.linput
 	*/
 	if (type < OBJ_FILE)
@@ -443,7 +440,7 @@ int InvokeProgram(int oftype)
 
 /**
 	This function only parses options which comes from command line for "ucc",
-	not the options fabricated in Win32.c like "CPPProg[]"
+	not the options fabricated in linux.c like "CPPProg[]"
 */
 static int ParseCmdLine(int argc, char *argv[])
 {
@@ -540,10 +537,9 @@ int main(int argc, char *argv[])
 
 	/**
 		(1)	.c	 ----> 	.i
-		(2)	.i	---->	.asm
-		(3)	.asm---->	.obj
-		(4)	.obj	---->	.exe
-			.obj	---->	.lib
+		(2)	.i	---->	.s
+		(3)	.s	---->	.o
+		(4)	.o	---->	executable
 	*/
 	for (i = PP_FILE; i <= Option.oftype; ++i)
 	{

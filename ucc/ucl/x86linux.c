@@ -19,7 +19,6 @@ static char *ASMTemplate[] =
 };
 
 /**
-	see X86win32.c:
 		 * When defining a symbol, it shall be in its alignment boundary. 
 		 * In order to avoid too many align directives, we maintain a global
 		 * address counter ORG, only when ORG is not in symbol's alignment

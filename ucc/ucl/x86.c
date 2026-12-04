@@ -1494,9 +1494,6 @@ void EmitFunction(FunctionSymbol fsym)
 void StoreVar(Symbol reg, Symbol v)
 {
 	/*
-	 WIN32:
-	 TEMPLATE(X86_MOVI4,     "mov %d0, %d1")
-	 Linux:
 	 TEMPLATE(X86_MOVI4,    "movl %1, %0")
 	*/
 	Move(X86_MOVI4, v, reg);

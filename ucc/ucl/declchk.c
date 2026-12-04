@@ -877,7 +877,6 @@ static void CheckStructDeclarator(Type rty, AstStructDeclarator stDec, Type fty)
 			 The original UCC only allow bit-field with INT or UINT type,
 			 In order to allow char/short/.../,
 			 we promote char /short to int here, to be consistent with the code in EndRecord().
-			 But the memory layout maybe different from cl.exe on Windows.
 			 It seems that GCC/Clang also use the trick here.
 			 Rewriting EndRecord() may be another solution.
 			 But just keep it simple :)

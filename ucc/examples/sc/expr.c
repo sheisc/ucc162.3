@@ -6,10 +6,6 @@
 #include "expr.h"
 #include "error.h"
 
-#ifdef _WIN32
-#define	snprintf	_snprintf
-#endif
-
 int snprintf(char *str, size_t size, const char *format, ...);
 /**
 	expr:

@@ -16,8 +16,7 @@ struct input
 	unsigned char *cursor;
 	unsigned char *lineHead;
 	int line;
-	void* file;		/* file handle returned by  fopen() / CreateFileA() / open() */
-	void* fileMapping;	/* handle returned by CreateFileMapping() on Win32 */
+	void* file;		/* file handle returned by  fopen() / open() */
 	unsigned long size;	/* file size */
 };
 

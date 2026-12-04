@@ -16,13 +16,8 @@
 
 
 
-#ifdef _WIN32
-#define	WCHAR		USHORT
-#define	UCC_WC_T	unsigned short
-#else
 #define WCHAR		LONG
 #define	UCC_WC_T	long
-#endif
 
 
 
