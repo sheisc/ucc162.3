@@ -1859,6 +1859,8 @@ void EmitFunction(FunctionSymbol fsym)
 	{
 		Export((Symbol)fsym);
 	}
+	/* symbol type and size let debuggers find function boundaries */
+	Print(".type\t%s, @function\n", fsym->name);
 	DefineLabel((Symbol)fsym);
 
 	rty = fsym->ty->bty;
@@ -1919,6 +1921,7 @@ void EmitFunction(FunctionSymbol fsym)
 		ret
 	 */
 	EmitEpilogue(stksize);
+	Print(".size\t%s, .-%s\n", fsym->name, fsym->name);
 	PutString("\n");
 }
 /*  store register value to variable */

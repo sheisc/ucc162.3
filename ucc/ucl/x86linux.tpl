@@ -199,7 +199,8 @@ TEMPLATE(X86_IJMP,     "jmp *%0(,%1,8)")
 	locals, temporaries and register arguments
   %rsp is kept 16-byte aligned at every call site.
 */
-TEMPLATE(X86_PROLOGUE, "pushq %%rbp;movq %%rsp, %%rbp;pushq %%rbx")
+TEMPLATE(X86_PROLOGUE, ".cfi_startproc;pushq %%rbp;.cfi_def_cfa_offset 16;.cfi_offset %%rbp, -16;"
+                       "movq %%rsp, %%rbp;.cfi_def_cfa_register %%rbp;pushq %%rbx;.cfi_offset %%rbx, -24")
 TEMPLATE(X86_PUSH,     "pushq %0")
 TEMPLATE(X86_PUSHF4,   "subq $8, %%rsp;flds %0;fstps (%%rsp)")
 TEMPLATE(X86_PUSHF8,   "subq $8, %%rsp;fldl %0;fstpl (%%rsp)")
@@ -208,7 +209,7 @@ TEMPLATE(X86_EXPANDF,  "subq %0, %%rsp")
 TEMPLATE(X86_CALL,     "call %1")
 TEMPLATE(X86_ICALL,    "call *%%r11")
 TEMPLATE(X86_REDUCEF,  "addq %0, %%rsp")
-TEMPLATE(X86_EPILOGUE, "movq -8(%%rbp), %%rbx;leave;ret")
+TEMPLATE(X86_EPILOGUE, "movq -8(%%rbp), %%rbx;leave;.cfi_def_cfa %%rsp, 8;ret;.cfi_endproc")
 
 
 TEMPLATE(X86_CLEAR,    "leaq %0, %%rdi;movq %1, %%rcx;xorl %%eax, %%eax;rep stosb")

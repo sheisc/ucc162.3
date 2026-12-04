@@ -88,7 +88,8 @@ static char* GetAccessName(Symbol p)
 	case SK_String:
 	case SK_Label:
 		/* .str0:	.string	"%d \012"		*/
-		p->aname = FormatName(".%s", p->name);
+		/* .L prefix: assembler local labels, not put in the symbol table */
+		p->aname = FormatName(".L%s", p->name);
 		break;
 
 	case SK_Variable:
@@ -430,7 +431,7 @@ void DefineFloatConstant(Symbol p)
 {
 	int align = p->ty->align;
 	/*	.flt1		.flt2 */
-	p->aname = FormatName(".flt%d", FloatNum++);
+	p->aname = FormatName(".Lflt%d", FloatNum++);
 	
 	Align(p);
 	Print("%s:\t", p->aname);
