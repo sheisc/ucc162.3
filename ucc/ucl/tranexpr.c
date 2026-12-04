@@ -637,6 +637,12 @@ static Symbol TranslateCast(Type ty, Type sty, Symbol src)
 	if(scode < I4){
 		assert(dcode == I4);
 	}
+	if(scode == dcode && ty->size != sty->size && (scode == I4 || scode == U4)){
+		/* e.g. int ---> long on x86-64: the value must be extended/truncated */
+		Symbol temp = CreateTemp(ty);
+		GenerateMove(ty,temp,src);
+		return temp;
+	}
 	if(scode == dcode){
 		/*
 		for examples:	unsigned int ---> unsigned long

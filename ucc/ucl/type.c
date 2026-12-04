@@ -1197,7 +1197,7 @@ void SetupTypeSystem(void)
 	T(FLOAT)->size = FLOAT_SIZE;
 	T(DOUBLE)->size = DOUBLE_SIZE;
 	T(LONGDOUBLE)->size = LONG_DOUBLE_SIZE;
-	T(POINTER)->size = INT_SIZE;
+	T(POINTER)->size = POINTER_SIZE;
 	/* without this, TypeToString() would have Segmentation fault */
 	T(POINTER)->bty = T(INT);
 

@@ -48,9 +48,30 @@ const char * GetAsmCodeName(int code){
 		 pushl %edi
 		 movl %esp, %ebp
  */
-#define PRESERVE_REGS 4
+/**
+	x86-64:
+	main:
+		pushq %rbp
+		movq %rsp, %rbp
+		pushq %rbx
+		subq $n, %rsp
+ */
+#define PRESERVE_REGS 1
 #define SCRATCH_REGS  4
-#define STACK_ALIGN_SIZE 4
+#define STACK_ALIGN_SIZE 8
+/* System V AMD64 calling convention */
+#define INT_ARG_REGS	6
+#define FLT_ARG_REGS	8
+/* register save area of variadic function: 6 general purpose and 8 SSE registers */
+#define REG_SAVE_AREA_SIZE	(INT_ARG_REGS * 8 + FLT_ARG_REGS * 16)
+/* size of va_list structure */
+#define VA_LIST_SIZE	24
+/* argument class */
+enum { ARG_MEM, ARG_INT, ARG_FLT };
+
+static char *IntArgRegs[] = { "%rdi", "%rsi", "%rdx", "%rcx", "%r8", "%r9" };
+/* offset (relative to %rbp) of the va_list prototype in a variadic function */
+static int VaListOffset;
 
 static Symbol X87Top;
 static int X87TCode;
@@ -59,13 +80,128 @@ static int X87TCode;
 /**
  * Put assembly code to move src into dst
  */
+static void MoveInt(Symbol dst, Symbol src);
+
 static void Move(int code, Symbol dst, Symbol src)
 {
 	Symbol opds[2];
 
+	if (code == X86_MOVI4)
+	{
+		MoveInt(dst, src);
+		return;
+	}
 	opds[0] = dst;
 	opds[1] = src;
 	PutASMCode(code, opds);
+}
+
+/**
+	Size of the value in @p,
+	0 when it is unknown (constants, registers, register indirect),
+	in which case the width of current instruction is assumed.
+ */
+static int OpndSize(Symbol p)
+{
+	if (p->kind == SK_Constant || p->kind == SK_Register || p->kind == SK_IRegister || p->ty == NULL)
+		return 0;
+	return p->ty->size;
+}
+
+/**
+	On x86-64, an int-sized value must be extended before it is used
+	in a 64-bit operation.
+ */
+static int NeedExtend(Symbol p)
+{
+	int size;
+
+	if (ASMWidth != 8)
+		return 0;
+	size = OpndSize(p);
+	return size != 0 && size < 8;
+}
+
+static int IsSignedOpnd(Symbol p)
+{
+	return p->ty == NULL || ! IsUnsigned(p->ty) || p->ty->categ == POINTER;
+}
+
+static int RegNo(Symbol reg)
+{
+	return reg->val.i[0];
+}
+
+/**
+	Extend the 32-bit value in register @reg to 64 bits in place
+ */
+static void ExtendInReg(Symbol reg, int sign)
+{
+	int no = RegNo(reg);
+
+	if (sign)
+		Print("\tmovslq %s, %s\n", RegName(no, 4), RegName(no, 8));
+	else
+		Print("\tmovl %s, %s\n", RegName(no, 4), RegName(no, 4));
+}
+
+/**
+	Move integer @src to @dst, the width is ASMWidth.
+	32-bit values are sign/zero-extended when ASMWidth is 8.
+ */
+static void MoveInt(Symbol dst, Symbol src)
+{
+	Symbol opds[2];
+
+	if (NeedExtend(src))
+	{
+		int sign = IsSignedOpnd(src);
+		char *s = ASMOperand(src, 4);
+
+		if (dst->reg != NULL)
+		{
+			int no = RegNo(dst->reg);
+
+			if (sign)
+				Print("\tmovslq %s, %s\n", s, RegName(no, 8));
+			else
+				Print("\tmovl %s, %s\n", s, RegName(no, 4));
+		}
+		else
+		{
+			if (sign)
+				Print("\tmovslq %s, %%r11\n", s);
+			else
+				Print("\tmovl %s, %%r11d\n", s);
+			Print("\tmovq %%r11, %s\n", ASMOperand(dst, 8));
+		}
+		return;
+	}
+	opds[0] = dst;
+	opds[1] = src;
+	PutASMCode(X86_MOVI4, opds);
+}
+
+/**
+	Make sure that the source operand @index of a 64-bit instruction
+	holds a 64-bit value.
+ */
+static void PrepareSrc(IRInst inst, int index)
+{
+	Symbol p = inst->opds[index];
+	Symbol reg;
+
+	if (p == NULL || ! NeedExtend(p))
+		return;
+	if (p->reg != NULL)
+	{
+		ExtendInReg(p->reg, IsSignedOpnd(p));
+		UsedRegs |= 1 << RegNo(p->reg);
+		return;
+	}
+	reg = GetReg();
+	MoveInt(reg, p);
+	inst->opds[index] = reg;
 }
 
 static int GetListLen(Symbol reg){
@@ -170,7 +306,13 @@ static void AllocateReg(IRInst inst, int index)
 	reg = GetReg();
 	if (index != 0)
 	{
+		/* a 64-bit value is always loaded completely */
+		int save = ASMWidth;
+
+		if (OpndSize(p) == 8)
+			ASMWidth = 8;
 		Move(X86_MOVI4, reg, p);
+		ASMWidth = save;
 	}
 	AddVarToReg(reg, p);
 }
@@ -477,17 +619,29 @@ static void EmitMove(IRInst inst)
 /**
  * Put the variable in register
  */
-static Symbol PutInReg(Symbol p)
+static Symbol PutInReg(Symbol p, int width)
 {
 	Symbol reg;
+	int save = ASMWidth;
 
+	if (OpndSize(p) == 8)
+		width = 8;
+	ASMWidth = width;
 	if (p->reg != NULL){
-		assert(p->kind == SK_Temp);
-		return p->reg;
+		reg = p->reg;
+		if (NeedExtend(p))
+		{
+			ExtendInReg(reg, IsSignedOpnd(p));
+		}
+		UsedRegs |= 1 << RegNo(reg);
 	}
-	reg = GetReg();
-	/* TEMPLATE(X86_MOVI4,    "movl %1, %0") */
-	Move(X86_MOVI4, reg, p);
+	else
+	{
+		reg = GetReg();
+		/* TEMPLATE(X86_MOVI4,    "mov%W %1, %0") */
+		Move(X86_MOVI4, reg, p);
+	}
+	ASMWidth = save;
 	return reg;
 }
 
@@ -501,7 +655,8 @@ static void EmitIndirectMove(IRInst inst)
 	 indirect move is the same as move, except using register indirect address
 	 mode for destination operand
 	*/
-	reg = PutInReg(DST);
+	/* addresses are 64-bit */
+	reg = PutInReg(DST, 8);
 	inst->opcode = MOV;
 	DST = reg->next;
 	EmitMove(inst);
@@ -528,6 +683,16 @@ static void EmitAssign(IRInst inst)
 	assert(tcode == I4 || tcode == U4);
 
 	code = ASM_CODE(inst->opcode, tcode);
+	if (ASMWidth == 8 && code != X86_DIVI4 && code != X86_DIVU4 && code != X86_MODI4
+		&& code != X86_MODU4 && code != X86_MULU4)
+	{
+		/* for shift instructions, see below */
+		if (code != X86_LSHI4 && code != X86_LSHU4 && code != X86_RSHI4 && code != X86_RSHU4)
+		{
+			PrepareSrc(inst, 1);
+			PrepareSrc(inst, 2);
+		}
+	}
 
 	switch (code)
 	{
@@ -547,6 +712,8 @@ static void EmitAssign(IRInst inst)
 		 */
 		if (SRC1->reg == X86Regs[EAX])
 		{
+			if (NeedExtend(SRC1))
+				ExtendInReg(X86Regs[EAX], IsSignedOpnd(SRC1));
 			SRC1->needwb = 0;
 			SpillReg(X86Regs[EAX]);
 		}
@@ -567,6 +734,7 @@ static void EmitAssign(IRInst inst)
 		}
 		else
 		{
+			PrepareSrc(inst, 2);
 			AllocateReg(inst, 2);
 		}
 		
@@ -591,8 +759,13 @@ static void EmitAssign(IRInst inst)
 		{
 			if (SRC2->reg != X86Regs[ECX])
 			{
+				/* only %cl is used as shift count */
+				int save = ASMWidth;
+
 				SpillReg(X86Regs[ECX]);
+				ASMWidth = 4;
 				Move(X86_MOVI4, X86Regs[ECX], SRC2);
+				ASMWidth = save;
 			}
 			/**
 				The following assembly code is illegal:
@@ -604,6 +777,7 @@ static void EmitAssign(IRInst inst)
 			SRC2 = X86ByteRegs[ECX];
 			UsedRegs = 1 << ECX;
 		}
+		PrepareSrc(inst, 1);
 		goto put_code;
 
 	case X86_NEGI4:
@@ -747,7 +921,17 @@ static void EmitCast(IRInst inst)
 	case X86_CVTI4F8:
 	case X86_CVTU4F4:
 	case X86_CVTU4F8:	
-		assert(X87Top != DST);		
+		assert(X87Top != DST);
+		if (OpndSize(SRC1) == 8)
+		{
+			/* long/unsigned long/pointer ---> float/double */
+			code = code - X86_CVTI4F4 + X86_CVTI8F4;
+			ASMWidth = 8;
+		}
+		else
+		{
+			ASMWidth = 4;
+		}
 		/**
 			 TEMPLATE(X86_CVTI4F4,	"pushl %1;fildl (%%esp);fstps %0")
 			TEMPLATE(X86_CVTI4F8,  "pushl %1;fildl (%%esp);fstpl %0")
@@ -832,11 +1016,17 @@ static void EmitBranch(IRInst inst)
 
 	assert(tcode >= I4);
 	
+	if (ASMWidth == 8)
+	{
+		PrepareSrc(inst, 1);
+		if (SRC2)
+			PrepareSrc(inst, 2);
+	}
 	if (SRC2)
 	{
 		if (SRC2->kind != SK_Constant)
 		{
-			SRC1 = PutInReg(SRC1);
+			SRC1 = PutInReg(SRC1, ASMWidth);
 		}
 	}
 
@@ -906,7 +1096,8 @@ static void EmitIndirectJump(IRInst inst)
 	
 	SRC1->ref--;
 	p = (BBlock *)DST;
-	reg = PutInReg(SRC1);
+	/* the index is used in a 64-bit address */
+	reg = PutInReg(SRC1, 8);
 
 	PutString("\n");
 	Segment(DATA);
@@ -936,7 +1127,8 @@ static void EmitIndirectJump(IRInst inst)
 
 	SRC1 = reg;
 	ClearRegs();
-	/* TEMPLATE(X86_IJMP,     "jmp *%0(,%1,4)") */
+	/* TEMPLATE(X86_IJMP,     "jmp *%0(,%1,8)") */
+	ASMWidth = 8;
 	PutASMCode(X86_IJMP, inst->opds);
 }
 /**
@@ -950,16 +1142,20 @@ static void EmitReturn(IRInst inst)
 
 	if (IsRealType(ty))
 	{		
-		if (X87Top != DST)
-		{			
-			int tcode = TypeCode(ty);
-			SaveX87Top();
-			/*
-			 TEMPLATE(X86_LDF4,	   "flds %0")
-			 When X87Top is NULL, X87TCode could be 0.
-			*/
-			PutASMCode(X86_LDF4 + tcode - F4, inst->opds);
+		/* x86-64: floating point value is returned in %xmm0 */
+		int tcode = TypeCode(ty);
+
+		if (X87Top == DST)
+		{
+			/* write the x87 top back to its memory */
+			PutASMCode(X86_STF4 + tcode - F4, inst->opds);
+			DST->needwb = 0;
 		}
+		else
+		{
+			SaveX87Top();
+		}
+		PutASMCode(tcode == F4 ? X86_RETF4 : X86_RETF8, inst->opds);
 		X87Top = NULL;
 		return;
 	}
@@ -993,37 +1189,45 @@ static void EmitReturn(IRInst inst)
 		break;
 
 	case 4:
-		if (DST->reg != X86Regs[EAX])
+	case 8:
+		/**
+			int/long/pointer, or struct of 4/8 bytes, are returned in %eax/%rax
+		 */
+		ASMWidth = ty->size;
+		if (DST->reg != X86Regs[EAX] || NeedExtend(DST))
 		{
 			Move(X86_MOVI4, X86Regs[EAX], DST);
 		}
 		break;
 
-	case 8:
-		/**
-			 typedef struct{
-				 int arr[2];
-			 }Data;
-			 ---------------------------------
-			 Data GetData(void){
-				Data dt;
-				return dt;
-			}
-			-------------------------------------
-			 GetData:
-				........
-				 subl $8, %esp
-				 movl -8(%ebp), %eax
-				 movl -4(%ebp), %edx
-
-		 */
-		Move(X86_MOVI4, X86Regs[EAX], DST);
-		Move(X86_MOVI4, X86Regs[EDX], CreateOffset(T(INT), DST, 4,DST->pcoord));
-		break;
-
 	default:
 		assert(0);
 	}
+}
+
+/**
+	Classify an argument/parameter according to System V AMD64 ABI.
+	Records are always passed in memory by UCC.
+ */
+static int ClassifyArg(Type ty, int *nint, int *nflt)
+{
+	if (IsRealType(ty))
+	{
+		if (*nflt < FLT_ARG_REGS)
+		{
+			(*nflt)++;
+			return ARG_FLT;
+		}
+		return ARG_MEM;
+	}
+	if (IsRecordType(ty) || ty->size > 8)
+		return ARG_MEM;
+	if (*nint < INT_ARG_REGS)
+	{
+		(*nint)++;
+		return ARG_INT;
+	}
+	return ARG_MEM;
 }
 
 static void PushArgument(Symbol p, Type ty)
@@ -1033,6 +1237,7 @@ static void PushArgument(Symbol p, Type ty)
 		We call SaveX87Top() in EmitBBlock() when it is "EmitCall()".
 		In fact, when "p == X87Top",
 		we can generate more efficient code here.
+		Every argument occupies 8 bytes (or a multiple of 8 bytes) on stack.
 	 */
 	if (tcode == F4)
 	{
@@ -1054,11 +1259,60 @@ static void PushArgument(Symbol p, Type ty)
 		opds[2] = IntConstant(ALIGN(ty->size, STACK_ALIGN_SIZE));
 		PutASMCode(X86_PUSHB, opds);
 	}
-	else
+	else if (p->kind == SK_Function)
 	{
+		Print("\tpushq $%s\n", p->name);
+	}
+	else if (p->kind == SK_Constant || p->reg != NULL || OpndSize(p) == 8)
+	{
+		ASMWidth = 8;
+		if (p->reg != NULL && NeedExtend(p))
+		{
+			ExtendInReg(p->reg, IsSignedOpnd(p));
+		}
 		PutASMCode(X86_PUSH, &p);
 	}
+	else
+	{
+		/* char/short/int in memory */
+		int size = OpndSize(p);
+		char *s = ASMOperand(p, 4);
+		int sign = IsSignedOpnd(p);
+
+		if (size == 1)
+			Print("\t%s %s, %%r11d\n", sign ? "movsbl" : "movzbl", s);
+		else if (size == 2)
+			Print("\t%s %s, %%r11d\n", sign ? "movswl" : "movzwl", s);
+		else if (sign)
+			Print("\tmovslq %s, %%r11\n", s);
+		else
+			Print("\tmovl %s, %%r11d\n", s);
+		Print("\tpushq %%r11\n");
+	}
 }
+
+/**
+	va_start(ap, last) is defined as __ucc_va_start(ap) in stdarg.h.
+	Copy the va_list prototype built by the prologue of current variadic function to ap.
+ */
+static void EmitVaStart(IRInst inst)
+{
+	Vector args = (Vector)SRC2;
+	ILArg arg;
+	Symbol reg;
+	int i;
+
+	assert(LEN(args) == 1);
+	arg = GET_ITEM(args, 0);
+	reg = PutInReg(arg->sym, 8);
+	if (arg->sym->kind != SK_Function) arg->sym->ref--;
+	for (i = 0; i < VA_LIST_SIZE; i += 8)
+	{
+		Print("\tmovq %d(%%rbp), %%r11\n", VaListOffset + i);
+		Print("\tmovq %%r11, %d(%s)\n", i, RegName(RegNo(reg), 8));
+	}
+}
+
 /**
 	DST:
 			return value
@@ -1066,44 +1320,127 @@ static void PushArgument(Symbol p, Type ty)
 			function name
 	SRC2:
 			arguments_list
+
+	System V AMD64 calling convention:
+	(1) the first 6 integer/pointer arguments are passed in %rdi, %rsi, %rdx, %rcx, %r8, %r9;
+	(2) the first 8 floating point arguments are passed in %xmm0 - %xmm7;
+	(3) the others are pushed on stack from right to left;
+	(4) %rsp must be 16-byte aligned before "call";
+	(5) %al is the number of SSE registers used, for variadic functions.
+
+	All the arguments are evaluated and pushed on stack first, then
+	the register arguments are popped into the corresponding registers.
 */
 static void EmitCall(IRInst inst)
 {
 	Vector args;
 	ILArg arg;
 	Type rty;
-	int i, stksize;
+	int i, stksize, nint, nflt, k;
+	int *classes;
+	int recvaddr = 0;
 
 	args = (Vector)SRC2;
 	stksize = 0;
 	rty = inst->ty;
 
+	if (SRC1->kind == SK_Function && strcmp(SRC1->name, "__ucc_va_start") == 0)
+	{
+		EmitVaStart(inst);
+		return;
+	}
+
+	nint = nflt = 0;
+	if (IsRecordType(rty) && IsNormalRecord(rty))
+	{
+		/* the hidden pointer to the receiver is the first argument */
+		recvaddr = 1;
+		nint = 1;
+	}
+	classes = HeapAllocate(CurrentHeap, (LEN(args) + 1) * sizeof(int));
+	for (i = 0; i < LEN(args); ++i)
+	{
+		arg = GET_ITEM(args, i);
+		classes[i] = ClassifyArg(arg->ty, &nint, &nflt);
+		if (classes[i] == ARG_MEM)
+		{
+			stksize += ALIGN(arg->ty->size, STACK_ALIGN_SIZE);
+		}
+	}
+	/* keep %rsp 16-byte aligned at the call */
+	if (stksize % 16 != 0)
+	{
+		Symbol p = IntConstant(8);
+
+		PutASMCode(X86_EXPANDF, &p);
+		stksize += 8;
+	}
+	/* stack arguments */
 	for (i = LEN(args) - 1; i >= 0; --i)
 	{
 		arg = GET_ITEM(args, i);
+		if (classes[i] != ARG_MEM)
+			continue;
 		PushArgument(arg->sym, arg->ty);
 		if (arg->sym->kind != SK_Function) arg->sym->ref--;
-		stksize += ALIGN(arg->ty->size, STACK_ALIGN_SIZE);
 	}
-	/**
-		 We don't have to call ClearRegs() in EmitCall(),
-		 Because ESI/EDI/EBX are saved in EmitPrologue().
-	 */
-	SpillReg(X86Regs[EAX]);
-	SpillReg(X86Regs[ECX]);
-	SpillReg(X86Regs[EDX]);
-	if (IsRecordType(rty) && IsNormalRecord(rty))
+	/* register arguments, they will be popped into registers later */
+	for (i = LEN(args) - 1; i >= 0; --i)
+	{
+		arg = GET_ITEM(args, i);
+		if (classes[i] == ARG_MEM)
+			continue;
+		PushArgument(arg->sym, arg->ty);
+		if (arg->sym->kind != SK_Function) arg->sym->ref--;
+	}
+	if (recvaddr)
 	{		
 		Symbol opds[2];
 		
+		ASMWidth = 8;
 		opds[0] = GetReg();
 		opds[1] = DST;
 		PutASMCode(X86_ADDR, opds);
 		PutASMCode(X86_PUSH, opds);
-		stksize += 4;
 		DST = NULL;
-	
 	}
+	if (SRC1->kind != SK_Function)
+	{
+		/* TEMPLATE(X86_LDFADDR,  "movq %1, %%r11") */
+		ASMWidth = 8;
+		PutASMCode(X86_LDFADDR, inst->opds);
+	}
+	/**
+		%rax, %rcx, %rdx, %rsi, %rdi are not preserved across function calls
+		in System V AMD64 ABI, %rbx is preserved.
+	 */
+	SpillReg(X86Regs[EAX]);
+	SpillReg(X86Regs[ECX]);
+	SpillReg(X86Regs[EDX]);
+	SpillReg(X86Regs[ESI]);
+	SpillReg(X86Regs[EDI]);
+
+	k = 0;
+	if (recvaddr)
+	{
+		Print("\tpopq %s\n", IntArgRegs[k++]);
+	}
+	nflt = 0;
+	for (i = 0; i < LEN(args); ++i)
+	{
+		arg = GET_ITEM(args, i);
+		if (classes[i] == ARG_INT)
+		{
+			Print("\tpopq %s\n", IntArgRegs[k++]);
+		}
+		else if (classes[i] == ARG_FLT)
+		{
+			Print("\t%s (%%rsp), %%xmm%d\n", TypeCode(arg->ty) == F4 ? "movss" : "movsd", nflt++);
+			Print("\taddq $8, %%rsp\n");
+		}
+	}
+	/* number of SSE registers used, needed by variadic functions */
+	Print("\tmovl $%d, %%eax\n", nflt);
 
 	PutASMCode(SRC1->kind == SK_Function ? X86_CALL : X86_ICALL, inst->opds);
 	if(stksize != 0){
@@ -1118,20 +1455,14 @@ static void EmitCall(IRInst inst)
 	if (SRC1->kind != SK_Function) SRC1->ref--;
 
 	if(DST == NULL){
-		/**
-			We have set X87Top to NULL in EmitReturn()
-		 */
-		if (IsRealType(rty)){
-			PutASMCode(X86_X87_POP, inst->opds);
-		}
 		return;
 	}
 
 
 	if (IsRealType(rty))
 	{
-		/* 		TEMPLATE(X86_STF4,	   "fstps %0") */
-		PutASMCode(X86_STF4 + (rty->categ != FLOAT), inst->opds);
+		/* TEMPLATE(X86_RECVF4,   "movss %%xmm0, %0") */
+		PutASMCode(rty->categ == FLOAT ? X86_RECVF4 : X86_RECVF8, inst->opds);
 		return;
 	}
 	
@@ -1146,17 +1477,20 @@ static void EmitCall(IRInst inst)
 		break;
 
 	case 4:
+	case 8:
+		ASMWidth = rty->size;
+		if (IsRecordType(rty))
+		{
+			/* struct of 4 or 8 bytes */
+			Move(X86_MOVI4, DST, X86Regs[EAX]);
+			break;
+		}
 		AllocateReg(inst, 0);
 		if (DST->reg != X86Regs[EAX])
 		{
 			Move(X86_MOVI4, DST, X86Regs[EAX]);
 		}
 		ModifyVar(DST);
-		break;
-
-	case 8:
-		Move(X86_MOVI4, DST, X86Regs[EAX]);
-		Move(X86_MOVI4, CreateOffset(T(INT), DST, 4,DST->pcoord), X86Regs[EDX]);
 		break;
 
 	default:
@@ -1167,6 +1501,8 @@ static void EmitCall(IRInst inst)
 static void EmitAddress(IRInst inst)
 {
 	assert(DST->kind == SK_Temp && SRC1->kind != SK_Temp);
+	/* addresses are 64-bit */
+	ASMWidth = 8;
 	AllocateReg(inst, 0);
 	PutASMCode(X86_ADDR, inst->opds);
 	ModifyVar(DST);
@@ -1202,7 +1538,8 @@ static void EmitDeref(IRInst inst)
 {
 	Symbol reg;
 
-	reg = PutInReg(SRC1);
+	/* addresses are 64-bit */
+	reg = PutInReg(SRC1, 8);
 	inst->opcode = MOV;
 	SRC1 = reg->next;
 	assert(SRC1->kind == SK_IRegister);
@@ -1233,11 +1570,20 @@ static void EmitClear(IRInst inst)
 		break;
 
 	case 4:
+		ASMWidth = 4;
+		Move(X86_MOVI4, DST, p);
+		break;
+
+	case 8:
+		ASMWidth = 8;
 		Move(X86_MOVI4, DST, p);
 		break;
 
 	default:
+		/* TEMPLATE(X86_CLEAR,    "leaq %0, %%rdi;movq %1, %%rcx;xorl %%eax, %%eax;rep stosb") */
 		SpillReg(X86Regs[EAX]);
+		SpillReg(X86Regs[ECX]);
+		SpillReg(X86Regs[EDI]);
 		PutASMCode(X86_CLEAR, inst->opds);
 		break;
 	}
@@ -1266,8 +1612,18 @@ static void (* Emitter[])(IRInst inst) =
 static void EmitIRInst(IRInst inst)
 {
 	struct irinst instc = *inst;
+	int tcode;
 
+	/* the width of integer operations: 64-bit for long and pointer */
+	ASMWidth = 4;
+	if (inst->ty != NULL)
+	{
+		tcode = TypeCode(inst->ty);
+		if ((tcode == I4 || tcode == U4) && inst->ty->size == 8)
+			ASMWidth = 8;
+	}
 	(* Emitter[inst->opcode])(&instc);
+	ASMWidth = 4;
 	return;
 }
 
@@ -1327,41 +1683,71 @@ static void EmitBBlock(BBlock bb)
 									....
 	
  */
+/**
+	x86-64 stack frame:
+
+	...............
+	parameter8 (stack) 	24(%rbp)
+	parameter7 (stack) 	16(%rbp)
+	return address		8(%rbp)
+	old rbp				0(%rbp)
+	rbx					-8(%rbp)
+	[register save area and va_list prototype, variadic function only]
+	parameters passed in registers  (copied here by the prologue)
+	local variables and temporaries
+	....					<---- %rsp, 16-byte aligned
+
+	The %rbp chain is maintained, so that debuggers can unwind the stack.
+ */
+static int IsVariadic(FunctionSymbol fsym)
+{
+	FunctionType fty = (FunctionType)fsym->ty;
+
+	return fty->sig != NULL && fty->sig->hasEllipsis;
+}
+
+static int NamedInt, NamedFlt, NamedStack;
+
 static int LayoutFrame(FunctionSymbol fsym, int fstParamPos)
 {
 	Symbol p;
-	int offset;
+	int offset, stkoff;
+	int nint = 0, nflt = 0;
+
+	/* the saved %rbx */
+	offset = PRESERVE_REGS * STACK_ALIGN_SIZE;
+	if (IsVariadic(fsym))
+	{
+		offset += REG_SAVE_AREA_SIZE;
+		offset += VA_LIST_SIZE;
+		VaListOffset = -offset;
+	}
 	/**
-		#include <stdio.h>
-		 
-		 void f(int a, int b){	-------		a, b are parameters		 	 
-			 int c = a + b;		-------		c is local variables.
-			 				
-			 printf("%d \n",c);
-		 }
-		 int main(){
-			 f(3,4);
-			 return 0;
-		 }
-			movl 20(%ebp), %eax		--------  a is 20(%ebp)
-			addl 24(%ebp), %eax		--------  b is 24(%ebp)
-			movl %eax, -4(%ebp)		--------  c is -4(%ebp)
+		parameters passed on stack are above the return address,
+		parameters passed in registers are copied into the frame by the prologue.
 	 */
-	offset = fstParamPos * STACK_ALIGN_SIZE;
+	stkoff = 2 * STACK_ALIGN_SIZE;
 	p = fsym->params;
 	while (p)
 	{
-		AsVar(p)->offset = offset;		
-		if(p->ty->size == 0){
-			/*	empty struct or array of empty struct to be of 1 byte size */
-			offset += ALIGN(EMPTY_OBJECT_SIZE, STACK_ALIGN_SIZE);
-		}else{
-			offset += ALIGN(p->ty->size, STACK_ALIGN_SIZE);
+		int size = p->ty->size == 0 ? EMPTY_OBJECT_SIZE : p->ty->size;
+
+		if (ClassifyArg(p->ty, &nint, &nflt) == ARG_MEM)
+		{
+			AsVar(p)->offset = stkoff;
+			stkoff += ALIGN(size, STACK_ALIGN_SIZE);
+		}
+		else
+		{
+			offset += STACK_ALIGN_SIZE;
+			AsVar(p)->offset = -offset;
 		}
 		p = p->next;
 	}
+	NamedInt = nint;
+	NamedFlt = nflt;
+	NamedStack = stkoff;
 
-	offset = 0;
 	/**
 		SK_Temp/SK_Variable are in fsym->locals.
 		In fact, some SK_Temp are allocated to register,
@@ -1388,22 +1774,72 @@ static int LayoutFrame(FunctionSymbol fsym, int fstParamPos)
 next:
 		p = p->next;
 	}
-
-	return offset;
+	/**
+		%rsp is 16-byte aligned after "pushq %rbp",
+		the size of frame below %rbp must be multiple of 16.
+	 */
+	offset = ALIGN(offset, 16);
+	/* "pushq %rbx" has allocated 8 bytes */
+	return offset - PRESERVE_REGS * STACK_ALIGN_SIZE;
 }
 
-static void EmitPrologue(int stksize)
+static void EmitPrologue(FunctionSymbol fsym, int stksize)
 {
+	Symbol p;
+	int nint = 0, nflt = 0, i;
+
 	/**
-	 * regardless of the actual register usage, always save the preserve registers.
-	 * on x86 platform, they are ebp, ebx, esi and edi
+	 * regardless of the actual register usage, always save the preserved register %rbx
 	 */
 	PutASMCode(X86_PROLOGUE, NULL);
 	if (stksize != 0)
 	{
 		Symbol sym = IntConstant(stksize);
-		/* TEMPLATE(X86_EXPANDF,  "subl %0, %%esp") */
+		/* TEMPLATE(X86_EXPANDF,  "subq %0, %%rsp") */
 		PutASMCode(X86_EXPANDF, &sym);
+	}
+	if (IsVariadic(fsym))
+	{
+		/**
+			register save area:
+				%rdi, %rsi, %rdx, %rcx, %r8, %r9, %xmm0 - %xmm7
+			va_list prototype:
+				unsigned gp_offset, fp_offset;
+				void *overflow_arg_area, *reg_save_area;
+		 */
+		int area = VaListOffset + VA_LIST_SIZE;
+
+		for (i = 0; i < INT_ARG_REGS; i++)
+		{
+			Print("\tmovq %s, %d(%%rbp)\n", IntArgRegs[i], area + i * 8);
+		}
+		for (i = 0; i < FLT_ARG_REGS; i++)
+		{
+			Print("\tmovsd %%xmm%d, %d(%%rbp)\n", i, area + INT_ARG_REGS * 8 + i * 16);
+		}
+		Print("\tmovl $%d, %d(%%rbp)\n", NamedInt * 8, VaListOffset);
+		Print("\tmovl $%d, %d(%%rbp)\n", INT_ARG_REGS * 8 + NamedFlt * 16, VaListOffset + 4);
+		Print("\tleaq %d(%%rbp), %%r11\n", NamedStack);
+		Print("\tmovq %%r11, %d(%%rbp)\n", VaListOffset + 8);
+		Print("\tleaq %d(%%rbp), %%r11\n", area);
+		Print("\tmovq %%r11, %d(%%rbp)\n", VaListOffset + 16);
+	}
+	/* copy register parameters into the frame */
+	p = fsym->params;
+	while (p)
+	{
+		switch (ClassifyArg(p->ty, &nint, &nflt))
+		{
+		case ARG_INT:
+			Print("\tmovq %s, %d(%%rbp)\n", IntArgRegs[nint - 1], AsVar(p)->offset);
+			break;
+
+		case ARG_FLT:
+			Print("\t%s %%xmm%d, %d(%%rbp)\n", TypeCode(p->ty) == F4 ? "movss" : "movsd",
+				nflt - 1, AsVar(p)->offset);
+			break;
+		}
+		p = p->next;
 	}
 }
 
@@ -1462,14 +1898,12 @@ void EmitFunction(FunctionSymbol fsym)
 	stksize = LayoutFrame(fsym, PRESERVE_REGS + 1);
 	/**
 		main:
-		pushl %ebp
-		pushl %ebx
-		pushl %esi
-		pushl %edi
-		movl %esp, %ebp
-		subl $32, %esp
+		pushq %rbp
+		movq %rsp, %rbp
+		pushq %rbx
+		subq $40, %rsp
 	 */
-	EmitPrologue(stksize);
+	EmitPrologue(fsym, stksize);
 
 	bb = fsym->entryBB;
 	while (bb != NULL)
@@ -1480,11 +1914,8 @@ void EmitFunction(FunctionSymbol fsym)
 		bb = bb->next;
 	}
 	/**
-		movl %ebp, %esp
-		popl %edi
-		popl %esi
-		popl %ebx
-		popl %ebp
+		movq -8(%rbp), %rbx
+		leave
 		ret
 	 */
 	EmitEpilogue(stksize);
@@ -1494,8 +1925,13 @@ void EmitFunction(FunctionSymbol fsym)
 void StoreVar(Symbol reg, Symbol v)
 {
 	/*
-	 TEMPLATE(X86_MOVI4,    "movl %1, %0")
+	 TEMPLATE(X86_MOVI4,    "mov%W %1, %0")
 	*/
+	int save = ASMWidth;
+
+	/* the register holds a 64-bit value when v is long or pointer */
+	ASMWidth = (v->ty != NULL && v->ty->size == 8) ? 8 : 4;
 	Move(X86_MOVI4, v, reg);
+	ASMWidth = save;
 }
 

@@ -595,7 +595,7 @@ But:
  */
 Symbol TryAddValue(Type ty, int op, Symbol src1, Symbol src2)
 {
-	int h = ((unsigned)src1 + (unsigned)src2 + op) & 15;
+	int h = ((unsigned)(unsigned long)src1 + (unsigned)(unsigned long)src2 + op) & 15;
 	ValueDef def = FSYM->valNumTable[h];
 	Symbol t;
 	/**

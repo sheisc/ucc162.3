@@ -6,6 +6,15 @@
 static int ORG;
 static int FloatNum;
 /**
+	Operand width (4 or 8) of the integer instruction being emitted.
+	It decides the instruction suffix (%W), the accumulator sign extension (%D),
+	the names of general purpose registers (%Rxx), and how register operands are printed.
+ */
+int ASMWidth = 4;
+
+static char *Reg64Names[] = { "%rax", "%rcx", "%rdx", "%rbx", "%rsp", "%rbp", "%rsi", "%rdi" };
+static char *Reg32Names[] = { "%eax", "%ecx", "%edx", "%ebx", "%esp", "%ebp", "%esi", "%edi" };
+/**
 	TEMPLATE(X86_JMP,      "jmp %0")
 	TEMPLATE(X86_IJMP,     "jmp *%0(,%1,4)")
 
@@ -116,7 +125,7 @@ static char* GetAccessName(Symbol p)
 				}
 			 */
 			/* movl 20(%ebp), %eax			*/
-			p->aname = FormatName("%d(%%ebp)", AsVar(p)->offset);
+			p->aname = FormatName("%d(%%rbp)", AsVar(p)->offset);
 		}
 		break;
 
@@ -184,7 +193,7 @@ static char* GetAccessName(Symbol p)
 					}
 				 */
 				n += AsVar(base)->offset;
-				p->aname = FormatName("%d(%%ebp)", n);
+				p->aname = FormatName("%d(%%rbp)", n);
 			}
 		}
 		break;
@@ -200,15 +209,17 @@ static char* GetAccessName(Symbol p)
 void SetupRegisters(void)
 {
 	/**
-		ESP, EBP are used for stack,
+		RSP, RBP are used for stack,
 		we don't have to CreateReg for them.
+		The names of X86Regs[] are the 32-bit names, the 64-bit names
+		are used when ASMWidth is 8. Addresses are always 64-bit.
 	 */
-	X86Regs[EAX] = CreateReg("%eax", "(%eax)", EAX);
-	X86Regs[EBX] = CreateReg("%ebx", "(%ebx)", EBX);
-	X86Regs[ECX] = CreateReg("%ecx", "(%ecx)", ECX);
-	X86Regs[EDX] = CreateReg("%edx", "(%edx)", EDX);
-	X86Regs[ESI] = CreateReg("%esi", "(%esi)", ESI);
-	X86Regs[EDI] = CreateReg("%edi", "(%edi)", EDI);
+	X86Regs[EAX] = CreateReg("%eax", "(%rax)", EAX);
+	X86Regs[EBX] = CreateReg("%ebx", "(%rbx)", EBX);
+	X86Regs[ECX] = CreateReg("%ecx", "(%rcx)", ECX);
+	X86Regs[EDX] = CreateReg("%edx", "(%rdx)", EDX);
+	X86Regs[ESI] = CreateReg("%esi", "(%rsi)", ESI);
+	X86Regs[EDI] = CreateReg("%edi", "(%rdi)", EDI);
 
 	X86WordRegs[EAX] = CreateReg("%ax", NULL, EAX);
 	X86WordRegs[EBX] = CreateReg("%bx", NULL, EBX);
@@ -221,6 +232,32 @@ void SetupRegisters(void)
 	X86ByteRegs[EBX] = CreateReg("%bl", NULL, EBX);
 	X86ByteRegs[ECX] = CreateReg("%cl", NULL, ECX);
 	X86ByteRegs[EDX] = CreateReg("%dl", NULL, EDX);
+}
+
+/**
+	Name of general purpose register @no with width @width
+ */
+char *RegName(int no, int width)
+{
+	return width == 8 ? Reg64Names[no] : Reg32Names[no];
+}
+
+/**
+	The text of operand @p in assembly code,
+	register operands are printed according to @width.
+ */
+char *ASMOperand(Symbol p, int width)
+{
+	if (p->reg != NULL)
+	{
+		Symbol reg = p->reg;
+		int no = reg->val.i[0];
+
+		if (no >= EAX && no <= EDI && reg == X86Regs[no])
+			return RegName(no, width);
+		return reg->name;
+	}
+	return GetAccessName(p);
 }
 
 void PutASMCode(int code, Symbol opds[])
@@ -244,26 +281,33 @@ void PutASMCode(int code, Symbol opds[])
 			break;
 
 		case '%':
-			/*	
-			 	Linux:
-			 TEMPLATE(X86_MOVI4,    "movl %1, %0")
-			*/
 			fmt++;
 			if (*fmt == '%')
 			{
 				PutChar('%');
 			}
+			else if (*fmt == 'W')
+			{
+				/* instruction suffix */
+				PutChar(ASMWidth == 8 ? 'q' : 'l');
+			}
+			else if (*fmt == 'D')
+			{
+				PutString(ASMWidth == 8 ? "cqto" : "cltd");
+			}
+			else if (*fmt == 'R')
+			{
+				/* %Rax  -->  %eax or %rax */
+				PutChar('%');
+				PutChar(ASMWidth == 8 ? 'r' : 'e');
+				PutChar(fmt[1]);
+				PutChar(fmt[2]);
+				fmt += 2;
+			}
 			else
 			{
 				i = *fmt - '0';
-				if (opds[i]->reg != NULL)
-				{
-					PutString(opds[i]->reg->name);
-				}
-				else
-				{
-					PutString(GetAccessName(opds[i]));
-				}
+				PutString(ASMOperand(opds[i], ASMWidth));
 			}
 			break;
 
@@ -416,17 +460,18 @@ void DefineCommData(Symbol p)
 			int a = 3;
 			static int b;
 		 */
-		Print(".lcomm\t%s,%d\n", p->aname, p->ty->size);
+		Print(".local\t%s\n", p->aname);
+		Print(".comm\t%s,%d,%d\n", p->aname, p->ty->size, p->ty->align > 0 ? p->ty->align : 1);
 	}
 	else
 	{
-		Print(".comm\t%s,%d\n", p->aname, p->ty->size);
+		Print(".comm\t%s,%d,%d\n", p->aname, p->ty->size, p->ty->align > 0 ? p->ty->align : 1);
 	}
 }
 
 void DefineAddress(Symbol p)
 {
-	Print(".long\t%s", GetAccessName(p));
+	Print(".quad\t%s", GetAccessName(p));
 }
 /**
 	 .data
@@ -472,6 +517,15 @@ void DefineValue(Type ty, union value val)
 		break;
 
 	case I4: case U4:
+		if (ty->size == 8)
+		{
+			/* long, unsigned long, pointer */
+			if (IsUnsigned(ty))
+				Print(".quad\t%u\n", (unsigned)val.i[0]);
+			else
+				Print(".quad\t%d\n", val.i[0]);
+			break;
+		}
 		/* a:	.long	3 */
 		Print(".long\t%d\n", val.i[0]);
 		break;
@@ -526,6 +580,7 @@ void DefineLabel(Symbol p)
 
 void EndProgram(void)
 {
+	PutString("\n.section .note.GNU-stack,\"\",@progbits\n");
 	Flush();
 }
 

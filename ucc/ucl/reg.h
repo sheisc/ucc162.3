@@ -21,4 +21,9 @@ extern Symbol X86WordRegs[];
 /* bit mask for register use */
 extern int UsedRegs;
 
+/* x86-64: width (4 or 8) of the integer instruction being emitted */
+extern int ASMWidth;
+char *RegName(int no, int width);
+char *ASMOperand(Symbol p, int width);
+
 #endif

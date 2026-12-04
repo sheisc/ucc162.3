@@ -20,8 +20,8 @@
 */
 char *CPPProg[] = 
 { 
-	"/usr/bin/gcc", "-m32", "-std=c89", "-U__GNUC__", "-D_POSIX_SOURCE", "-D__STRICT_ANSI__",
-	"-Dunix", "-Di386", "-Dlinux", "-D__unix__", "-D__i386__", "-D__linux__", 
+	"/usr/bin/gcc", "-std=c89", "-U__GNUC__", "-D_POSIX_SOURCE", "-D__STRICT_ANSI__",
+	"-Dunix", "-Dlinux", "-D__unix__", "-D__linux__",
 	"-D__signed__=signed", "-D_UCC", "-I" UCCDIR "include", "$1", "-E", "$2", "-o", "$3", 0 
 };
 
@@ -41,12 +41,12 @@ char *CCProg[] =
 
 char *ASProg[] = 
 { 
-	"/usr/bin/gcc", "-m32", "-c", "-o", "$3", "$1", "$2", 0 
+	"/usr/bin/gcc", "-c", "-o", "$3", "$1", "$2", 0
 };
 
 char *LDProg[] = 
 {
-	"/usr/bin/gcc", "-m32", "-o", "$3", "$1", "$2", UCCDIR "assert.o", "-lc", "-lm", 0 
+	"/usr/bin/gcc", "-no-pie", "-o", "$3", "$1", "$2", UCCDIR "assert.o", "-lc", "-lm", 0
 };
 
 
