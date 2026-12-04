@@ -10,13 +10,13 @@ extern int SwitchTableNum;
 enum ASMCode
 {
 #define TEMPLATE(code, str) code,
-#include "x86win32.tpl"
+#include "x86linux.tpl"
 #undef TEMPLATE
 };
 
 static const char * asmCodeName[] = {
 #define TEMPLATE(code, str) #code,
-#include "x86win32.tpl"
+#include "x86linux.tpl"
 #undef TEMPLATE
 };
 const char * GetAsmCodeName(int code){
