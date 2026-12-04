@@ -800,6 +800,13 @@ static AstExpression CheckUnaryExpression(AstExpression expr)
 		expr->ty = T(UINT);
 		expr->op = OP_CONST;
 		expr->val.i[0] = ty->size;
+		if (expr->unused)
+		{
+			/* __ucc_va_is_float(type-name), see ParseUnaryExpression() */
+			expr->unused = 0;
+			expr->ty = T(INT);
+			expr->val.i[0] = IsRealType(ty) ? 1 : 0;
+		}
 		return expr;
 
 	case OP_CAST:	/* (int)a */

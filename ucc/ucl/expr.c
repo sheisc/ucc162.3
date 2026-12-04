@@ -312,6 +312,31 @@ static AstExpression ParseUnaryExpression()
 		}
 		break;
 
+	case TK_ID:
+		/**
+			__ucc_va_is_float(type-name)
+			A UCC built-in used by va_arg() in <stdarg.h>, it is an integer constant:
+			1 for float/double/long double, 0 for other types.
+			It is parsed as sizeof(type-name), and marked by the 'unused' bit.
+		 */
+		if (strcmp((char *)TokenValue.p, "__ucc_va_is_float") != 0)
+		{
+			return ParsePostfixExpression();
+		}
+		CREATE_AST_NODE(expr, Expression);
+
+		expr->op = OP_SIZEOF;
+		expr->unused = 1;
+		NEXT_TOKEN;
+		Expect(TK_LPAREN);
+		if (! IsTypeName(CurrentToken))
+		{
+			Error(&expr->coord, "type name expected in __ucc_va_is_float()");
+		}
+		expr->kids[0] = (AstExpression)ParseTypeName();
+		Expect(TK_RPAREN);
+		return expr;
+
 	case TK_SIZEOF:
 		/*
 			this case hase the same issue with TK_LPAREN case

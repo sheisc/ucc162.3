@@ -9,8 +9,8 @@
 	The prologue of a variadic function saves the argument registers in
 	the register save area and builds a va_list prototype, which is
 	copied by __ucc_va_start() (handled by the UCC code generator).
-	va_arg() supports integer and pointer types only
-	(floating point and structure arguments are not supported by va_arg()).
+	va_arg() supports integer, pointer and floating point types
+	(structure arguments are not supported by va_arg()).
  */
 typedef struct __ucc_va_list_tag
 {
@@ -32,10 +32,19 @@ typedef __va_list va_list;
 
 void __ucc_va_start(__ucc_va_list_tag *ap);
 
-/* only integer and pointer arguments are fetched from the general purpose register area */
+/**
+	__ucc_va_is_float(t) is a UCC built-in: 1 for floating types, 0 otherwise.
+	Floating arguments are fetched from the SSE part of the register save area
+	(16 bytes each, fp_offset from 48 to 176), the others from the general purpose
+	part (8 bytes each, gp_offset from 0 to 48). When the registers are used up,
+	the arguments are on stack (8 bytes each).
+ */
 #define __ucc_va_slot(ap, t)	\
-	((ap)[0].gp_offset < 48 ? ((ap)[0].gp_offset += 8, (ap)[0].reg_save_area + (ap)[0].gp_offset - 8) :	\
-	 ((ap)[0].overflow_arg_area += 8, (ap)[0].overflow_arg_area - 8))
+	(__ucc_va_is_float(t) ?	\
+	 ((ap)[0].fp_offset < 176 ? ((ap)[0].fp_offset += 16, (ap)[0].reg_save_area + (ap)[0].fp_offset - 16) :	\
+	  ((ap)[0].overflow_arg_area += 8, (ap)[0].overflow_arg_area - 8)) :	\
+	 ((ap)[0].gp_offset < 48 ? ((ap)[0].gp_offset += 8, (ap)[0].reg_save_area + (ap)[0].gp_offset - 8) :	\
+	  ((ap)[0].overflow_arg_area += 8, (ap)[0].overflow_arg_area - 8)))
 
 #define va_start(list, start) __ucc_va_start(list)
 #define va_arg(list, t) (*(t *)__ucc_va_slot(list, t))
